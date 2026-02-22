@@ -1,0 +1,40 @@
+# ZeroClaw Configuration Example
+# Copy to zeroclaw.toml and customize
+
+[gateway]
+address = "127.0.0.1"
+port = 18789
+
+[model]
+provider = "anthropic"
+name = "claude-sonnet-4-5"
+
+[memory]
+backend = "sqlite"
+path = "/var/lib/zeroclaw/memory.db"
+
+[workspace]
+path = "/var/lib/zeroclaw/workspace"
+
+[logging]
+level = "info"
+format = "json"
+
+[agent]
+max_concurrent = 4
+heartbeat_interval = "30m"
+
+# Discord integration
+[channels.discord]
+enable = true
+# token is loaded from environment or secret file
+
+# Anthropic API
+[providers.anthropic]
+# api_key is loaded from environment or secret file
+
+# Optional: Matrix integration
+# [channels.matrix]
+# enable = true
+# homeserver = "https://matrix.org"
+# user_id = "@bot:matrix.org"

@@ -1,0 +1,19 @@
+# Nix
+result
+result-*
+
+# Secrets - NEVER commit
+secrets/*
+!secrets/.gitkeep
+*.key
+*.token
+
+# Editor
+.direnv/
+.envrc
+.vscode/
+*.swp
+*~
+
+# Build artifacts
+target/
