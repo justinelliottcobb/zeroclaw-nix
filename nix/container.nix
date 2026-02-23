@@ -26,6 +26,19 @@
       name = "claude-sonnet-4-5";
     };
 
+    # Resource limits (ZeroClaw is lightweight, but set reasonable limits)
+    resources = {
+      memoryMax = "512M";  # ZeroClaw uses <5MB typically, but allow headroom
+      cpuQuota = "200%";   # 2 cores max
+    };
+
+    # Health check
+    healthCheck = {
+      enable = true;
+      interval = "60s";
+      timeout = "15s";
+    };
+
     # Discord integration
     discord = {
       enable = true;
@@ -99,7 +112,7 @@
     };
   };
 
-  # Journal configuration
+  # Journal configuration (matches Sara's logging limits)
   services.journald.extraConfig = ''
     SystemMaxUse=100M
     MaxRetentionSec=7day
@@ -122,27 +135,65 @@
     echo "║    zeroclaw status    - Service status  ║"
     echo "║    zeroclaw config    - View config     ║"
     echo "║    zeroclaw channels  - Channel status  ║"
+    echo "║    systemctl status zeroclaw            ║"
     echo "║    journalctl -u zeroclaw -f            ║"
     echo "║                                         ║"
+    echo "║  Health: systemctl status zeroclaw-health.timer"
     echo "╚═════════════════════════════════════════╝"
   '';
 
-  # Secrets management (use agenix or sops-nix in production)
-  # For now, create placeholder secret files
-  system.activationScripts.zeroclaw-secrets = ''
+  # ===========================================
+  # SECRETS MANAGEMENT
+  # ===========================================
+  # 
+  # Option 1: For development/testing - manual secret files
+  # Option 2: For production - use agenix or sops-nix
+  #
+  # To use agenix:
+  # 1. Add agenix to flake inputs
+  # 2. Create secrets/secrets.nix with age public keys
+  # 3. Encrypt secrets: agenix -e discord-token.age
+  # 4. Reference: age.secrets.discord-token.path
+  #
+  # Example agenix configuration (add to this file when ready):
+  #
+  # age.secrets.discord-token = {
+  #   file = ../secrets/discord-token.age;
+  #   owner = "zeroclaw";
+  #   group = "zeroclaw";
+  #   mode = "400";
+  # };
+  # 
+  # age.secrets.anthropic-key = {
+  #   file = ../secrets/anthropic-key.age;
+  #   owner = "zeroclaw";
+  #   group = "zeroclaw";
+  #   mode = "400";
+  # };
+  #
+  # Then update service config:
+  #   discord.tokenFile = config.age.secrets.discord-token.path;
+  #   anthropicKeyFile = config.age.secrets.anthropic-key.path;
+  # ===========================================
+
+  # Development/testing: Create placeholder secret files
+  # REMOVE THIS IN PRODUCTION - use agenix/sops-nix instead
+  system.activationScripts.zeroclaw-dev-secrets = ''
     mkdir -p /run/secrets
     chmod 700 /run/secrets
 
     # Create placeholder files if they don't exist
-    # In production, use agenix or sops-nix to manage these
+    # In production, these should be managed by agenix/sops-nix
     if [ ! -f /run/secrets/discord-token ]; then
-      echo "DISCORD_TOKEN_PLACEHOLDER" > /run/secrets/discord-token
+      echo "REPLACE_WITH_DISCORD_TOKEN" > /run/secrets/discord-token
+      echo "WARNING: Using placeholder Discord token - replace with real token"
     fi
     if [ ! -f /run/secrets/anthropic-key ]; then
-      echo "ANTHROPIC_API_KEY_PLACEHOLDER" > /run/secrets/anthropic-key
+      echo "REPLACE_WITH_ANTHROPIC_KEY" > /run/secrets/anthropic-key
+      echo "WARNING: Using placeholder Anthropic key - replace with real key"
     fi
 
     chown -R zeroclaw:zeroclaw /run/secrets
-    chmod 600 /run/secrets/*
+    chmod 400 /run/secrets/*
   '';
 }

@@ -4,7 +4,7 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
-    # ZeroClaw source - update with: nix flake update zeroclaw
+    # ZeroClaw source - update with: nix flake update zeroclaw-src
     zeroclaw-src = {
       url = "github:openagen/zeroclaw";
       flake = false;  # Just fetch the source, don't use their flake
@@ -17,9 +17,15 @@
     };
 
     flake-utils.url = "github:numtide/flake-utils";
+
+    # Secrets management (optional, for production)
+    agenix = {
+      url = "github:ryantm/agenix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
-  outputs = { self, nixpkgs, zeroclaw-src, rust-overlay, flake-utils, ... }:
+  outputs = { self, nixpkgs, zeroclaw-src, rust-overlay, flake-utils, agenix, ... }:
     flake-utils.lib.eachDefaultSystem (system:
       let
         overlays = [ (import rust-overlay) ];
@@ -39,7 +45,7 @@
 
           cargoLock = {
             lockFile = "${zeroclaw-src}/Cargo.lock";
-            # If there are git dependencies, uncomment and add:
+            # If there are git dependencies, add outputHashes here:
             # outputHashes = {
             #   "some-crate-0.1.0" = "sha256-...";
             # };
@@ -60,13 +66,10 @@
             darwin.apple_sdk.frameworks.SystemConfiguration
           ];
 
-          # Build with Discord support
-          buildFeatures = [ ];  # Add features like "channel-matrix" if needed
+          # Build features (add "channel-matrix", etc. if needed)
+          buildFeatures = [ ];
 
-          # Release build optimizations are in Cargo.toml
           CARGO_BUILD_JOBS = "4";
-
-          # Skip tests for now (can enable later)
           doCheck = false;
 
           meta = with pkgs.lib; {
@@ -91,6 +94,8 @@
             pkg-config
             openssl
             sqlite
+            # Secrets management tools
+            agenix.packages.${system}.default
           ];
 
           RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
@@ -100,6 +105,7 @@
         apps.default = {
           type = "app";
           program = "${zeroclaw}/bin/zeroclaw";
+          meta.description = "Run ZeroClaw";
         };
       }
     ) // {
@@ -109,12 +115,23 @@
         zeroclaw = import ./nix/module.nix self;
       };
 
-      # NixOS container configuration
+      # NixOS container configuration (without agenix - for development)
       nixosConfigurations.zeroclaw-container = nixpkgs.lib.nixosSystem {
         system = "x86_64-linux";
         modules = [
           self.nixosModules.zeroclaw
           ./nix/container.nix
+        ];
+      };
+
+      # NixOS container with agenix (for production)
+      nixosConfigurations.zeroclaw-container-prod = nixpkgs.lib.nixosSystem {
+        system = "x86_64-linux";
+        modules = [
+          agenix.nixosModules.default
+          self.nixosModules.zeroclaw
+          ./nix/container.nix
+          # Production overrides would go here or in a separate file
         ];
       };
 

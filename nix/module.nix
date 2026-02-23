@@ -70,14 +70,50 @@ in {
       tokenFile = lib.mkOption {
         type = lib.types.nullOr lib.types.path;
         default = null;
-        description = "Path to file containing Discord bot token";
+        description = "Path to file containing Discord bot token (use agenix/sops-nix)";
       };
     };
 
     anthropicKeyFile = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
       default = null;
-      description = "Path to file containing Anthropic API key";
+      description = "Path to file containing Anthropic API key (use agenix/sops-nix)";
+    };
+
+    # Resource limits
+    resources = {
+      memoryMax = lib.mkOption {
+        type = lib.types.str;
+        default = "512M";
+        description = "Maximum memory for the service";
+      };
+
+      cpuQuota = lib.mkOption {
+        type = lib.types.str;
+        default = "200%";
+        description = "CPU quota (100% = 1 core)";
+      };
+    };
+
+    # Health check configuration
+    healthCheck = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Enable health check watchdog";
+      };
+
+      interval = lib.mkOption {
+        type = lib.types.str;
+        default = "60s";
+        description = "Health check interval";
+      };
+
+      timeout = lib.mkOption {
+        type = lib.types.str;
+        default = "15s";
+        description = "Health check timeout";
+      };
     };
 
     extraConfig = lib.mkOption {
@@ -135,6 +171,14 @@ in {
 
     users.groups.${cfg.group} = { };
 
+    # Health check script
+    environment.systemPackages = lib.mkIf cfg.healthCheck.enable [
+      (pkgs.writeShellScriptBin "zeroclaw-health" ''
+        set -e
+        ${cfg.package}/bin/zeroclaw gateway health --timeout 10
+      '')
+    ];
+
     # Systemd service
     systemd.services.zeroclaw = {
       description = "ZeroClaw AI Assistant Gateway";
@@ -156,35 +200,85 @@ in {
         Restart = "on-failure";
         RestartSec = "5s";
 
-        # Security hardening
+        # Security hardening (equivalent to Docker cap_drop: ALL)
         NoNewPrivileges = true;
         ProtectSystem = "strict";
         ProtectHome = true;
         PrivateTmp = true;
+        PrivateDevices = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectControlGroups = true;
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
+        LockPersonality = true;
+        
+        # Filesystem access
         ReadWritePaths = [ cfg.dataDir ];
-
+        
         # Resource limits
-        MemoryMax = "512M";
-        CPUQuota = "200%";
+        MemoryMax = cfg.resources.memoryMax;
+        CPUQuota = cfg.resources.cpuQuota;
+
+        # Watchdog for health checking
+        WatchdogSec = lib.mkIf cfg.healthCheck.enable cfg.healthCheck.interval;
       };
 
-      # Load secrets from files
+      # Load secrets from files and generate config
       preStart = ''
-        # Generate config file
+        # Ensure directories exist
+        mkdir -p ${cfg.dataDir}/workspace
+        
+        # Generate base config file
         cat > ${cfg.dataDir}/zeroclaw.toml << 'TOML'
-        ${builtins.readFile (settingsFormat.generate "zeroclaw.toml" cfg.settings)}
-        TOML
+${builtins.readFile (settingsFormat.generate "zeroclaw.toml" cfg.settings)}
+TOML
 
-        # Inject secrets if provided
+        # Inject Anthropic API key if provided
         ${lib.optionalString (cfg.anthropicKeyFile != null) ''
-          ANTHROPIC_KEY=$(cat ${cfg.anthropicKeyFile})
-          sed -i "s|ANTHROPIC_API_KEY_PLACEHOLDER|$ANTHROPIC_KEY|g" ${cfg.dataDir}/zeroclaw.toml
+          if [ -f "${cfg.anthropicKeyFile}" ]; then
+            ANTHROPIC_KEY=$(cat "${cfg.anthropicKeyFile}")
+            echo "" >> ${cfg.dataDir}/zeroclaw.toml
+            echo "[providers.anthropic]" >> ${cfg.dataDir}/zeroclaw.toml
+            echo "api_key = \"$ANTHROPIC_KEY\"" >> ${cfg.dataDir}/zeroclaw.toml
+          fi
         ''}
-        ${lib.optionalString (cfg.discord.tokenFile != null) ''
-          DISCORD_TOKEN=$(cat ${cfg.discord.tokenFile})
-          sed -i "s|DISCORD_TOKEN_PLACEHOLDER|$DISCORD_TOKEN|g" ${cfg.dataDir}/zeroclaw.toml
+        
+        # Inject Discord token if provided
+        ${lib.optionalString (cfg.discord.enable && cfg.discord.tokenFile != null) ''
+          if [ -f "${cfg.discord.tokenFile}" ]; then
+            DISCORD_TOKEN=$(cat "${cfg.discord.tokenFile}")
+            echo "" >> ${cfg.dataDir}/zeroclaw.toml
+            echo "[channels.discord]" >> ${cfg.dataDir}/zeroclaw.toml
+            echo "token = \"$DISCORD_TOKEN\"" >> ${cfg.dataDir}/zeroclaw.toml
+          fi
         ''}
+        
+        # Secure permissions
+        chmod 600 ${cfg.dataDir}/zeroclaw.toml
       '';
+    };
+
+    # Health check timer (alternative to watchdog for more control)
+    systemd.services.zeroclaw-health = lib.mkIf cfg.healthCheck.enable {
+      description = "ZeroClaw Health Check";
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${cfg.package}/bin/zeroclaw gateway health";
+        TimeoutStartSec = cfg.healthCheck.timeout;
+      };
+    };
+
+    systemd.timers.zeroclaw-health = lib.mkIf cfg.healthCheck.enable {
+      description = "ZeroClaw Health Check Timer";
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnBootSec = "2min";
+        OnUnitActiveSec = cfg.healthCheck.interval;
+        Unit = "zeroclaw-health.service";
+      };
     };
 
     # Open firewall port if needed
